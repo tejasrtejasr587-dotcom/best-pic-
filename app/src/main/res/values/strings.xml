@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ATELIER</string>
+    <string name="privacy_note">All data stays on this device. No account, no cloud.</string>
+</resources>

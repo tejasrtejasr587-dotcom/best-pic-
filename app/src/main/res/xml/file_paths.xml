@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="shared" path="shared/" />
+    <files-path name="models" path="models/" />
+    <cache-path name="capture" path="capture/" />
+    <files-path name="lookbook" path="lookbook/" />
+</paths>
