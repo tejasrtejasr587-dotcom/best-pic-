@@ -1,5 +1,6 @@
 package com.atelier.wardrobe.studio
 
+import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.pose.PoseDetection
@@ -20,6 +21,7 @@ class PoseDetectorEngine {
             .build()
     )
 
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
     suspend fun detect(image: ImageProxy): PoseFrame? {
         val mediaImage = image.image ?: return null
         val rotation = image.imageInfo.rotationDegrees

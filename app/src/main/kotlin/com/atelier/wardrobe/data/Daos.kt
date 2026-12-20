@@ -62,6 +62,9 @@ interface WearLogDao {
     @Query("SELECT * FROM wear_log WHERE ownerEmail = :email ORDER BY wornAt DESC")
     suspend fun allFor(email: String): List<WearLogEntity>
 
+    @Query("SELECT * FROM wear_log WHERE ownerEmail = :email ORDER BY wornAt DESC")
+    fun observeFor(email: String): Flow<List<WearLogEntity>>
+
     @Query("SELECT * FROM wear_log WHERE ownerEmail = :email AND garmentId = :garmentId ORDER BY wornAt DESC")
     suspend fun forGarment(email: String, garmentId: Long): List<WearLogEntity>
 

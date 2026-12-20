@@ -49,6 +49,8 @@ fun WardrobeScrollScreen(
     onContextChange: (StyleContextChips) -> Unit,
     onOpenEdit: (GarmentEntity) -> Unit,
     onOpenDeck: () -> Unit,
+    profile: com.atelier.wardrobe.data.UserProfileEntity? = null,
+    wearLog: List<com.atelier.wardrobe.data.WearLogEntity> = emptyList(),
     dockBar: @Composable () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -91,7 +93,9 @@ fun WardrobeScrollScreen(
             SwipeDeckOverlay(
                 garments = garments, lanes = lanes, selection = selection, contextChips = contextChips,
                 onBackToMix = { onModeChange("MIX_MATCH") },
-                onOpenEdit = onOpenEdit
+                onOpenEdit = onOpenEdit,
+                profile = profile,
+                wearLog = wearLog
             )
         } else {
             Box(Modifier.weight(1f)) {
@@ -143,6 +147,12 @@ fun LaneRow(
     }
     val pagerState = rememberPagerState(pageCount = { tiles.size })
     val scope = rememberCoroutineScope()
+
+    // Auto-Match / deck changes move selectedId; glide the pager to the newly picked tile.
+    LaunchedEffect(selectedId, tiles) {
+        val target = tiles.indexOfFirst { it?.id == selectedId }
+        if (target >= 0 && target != pagerState.currentPage) pagerState.animateScrollToPage(target)
+    }
 
     Column {
         // Header: color dot + name, tabular counter, lock, edit
@@ -229,10 +239,13 @@ fun SwipeDeckOverlay(
     contextChips: StyleContextChips,
     onBackToMix: () -> Unit,
     onOpenEdit: (GarmentEntity) -> Unit,
+    profile: com.atelier.wardrobe.data.UserProfileEntity? = null,
+    wearLog: List<com.atelier.wardrobe.data.WearLogEntity> = emptyList(),
     engine: com.atelier.wardrobe.engine.StylistEngine = remember { com.atelier.wardrobe.engine.StylistEngine() }
 ) {
-    var deckIndex by remember { mutableIntStateOf(0) }
-    val outfits = remember(garments, contextChips) {
+    val styleContext = StyleContextChips.toStyleContext(contextChips)
+    // Cost of scoring every candidate once per garment/context/profile change; the list is small.
+    val ranked = remember(garments, contextChips, profile, wearLog) {
         val tops = garments.filter { it.slotGroup == "top" }
         val bottoms = garments.filter { it.slotGroup == "bottom" }
         val shoes = garments.filter { it.slotGroup == "footwear" }
@@ -240,19 +253,22 @@ fun SwipeDeckOverlay(
         val combos = mutableListOf<Triple<GarmentEntity?, GarmentEntity?, GarmentEntity?>>()
         if (contextChips.onePiece) dresses.forEach { d -> shoes.firstOrNull()?.let { combos += Triple(d, null, it) } }
         else tops.take(6).forEach { t -> bottoms.take(6).forEach { b -> shoes.firstOrNull()?.let { s -> combos += Triple(t, b, s) } } }
-        combos.take(20)
+        combos.map { c ->
+            c to engine.scoreOutfit(
+                top = c.first, bottom = c.second, footwear = c.third,
+                context = styleContext, profile = profile, wearLog = wearLog
+            )
+        }.sortedByDescending { it.second.score }
     }
+    var deckIndex by remember(ranked) { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Swipe Deck", style = MaterialTheme.typography.headlineSmall)
-        if (outfits.isEmpty()) {
+        if (ranked.isEmpty()) {
             EmptyHint("Add a few pieces and the deck fills with ranked looks.", "Back to Mix & Match", onBackToMix)
             return@Column
         }
-        val outfit = outfits[deckIndex % outfits.size]
-        val result = engine.scoreOutfit(
-            top = outfit.first, bottom = outfit.second, footwear = outfit.third,
-            context = StyleContextChips.toStyleContext(contextChips)
-        )
+        val (outfit, result) = ranked[deckIndex % ranked.size]
+        Text("Look ${(deckIndex % ranked.size) + 1} of ${ranked.size} · ranked by score", style = MaterialTheme.typography.labelMedium)
         Surface(shape = RoundedCornerShape(LargeRadius), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
             Column(Modifier.padding(20.dp)) {
                 Text("Match ${result.score}", style = MaterialTheme.typography.displaySmall)
@@ -268,9 +284,14 @@ fun SwipeDeckOverlay(
             }
         }
         Spacer(Modifier.weight(1f))
-        PrimaryButton("Fine-Tune by Scrolling", {
-            onBackToMix()
-        }, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PrimaryButton("Next look", {
+                deckIndex = (deckIndex + 1) % ranked.size
+            }, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.secondary)
+            PrimaryButton("Fine-Tune by Scrolling", {
+                onBackToMix()
+            }, modifier = Modifier.weight(1f))
+        }
     }
 }
 

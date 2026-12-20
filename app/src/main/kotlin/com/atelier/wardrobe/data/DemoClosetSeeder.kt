@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
@@ -162,28 +164,32 @@ class DemoClosetSeeder(private val context: Context) {
             Item("Tan Tote", "bag", "Totes", "#9C7B52", ::drawBag, 55, "WORK,CASUAL", "SUEDE"),
             Item("Black Clutch", "bag", "Clutches", "#1A1A20", ::drawBag, 80, "FORMAL,PARTY", "SILK")
         )
-        var count = 0
-        for (item in items) {
-            val bytes = renderPng(item.draw, item.hex)
-            val uri = savePng("demo_${item.name.lowercase().replace(' ', '_')}.png", bytes)
-            dao.upsert(GarmentEntity(
-                ownerEmail = ownerEmail,
-                name = item.name,
-                slotGroup = item.lane,
-                subCategory = item.sub,
-                imageUri = uri,
-                cutoutUri = uri,
-                primaryHex = item.hex,
-                pattern = "SOLID",
-                fabric = item.fabric,
-                fit = "REGULAR",
-                occasions = item.occasions,
-                weather = "ANY",
-                rainSafe = item.fabric != "SUEDE",
-                formality = item.formality
-            ))
-            count++
+        return withContext(Dispatchers.IO) {
+            val existingNames = dao.allFor(ownerEmail).map { it.name }.toSet()
+            var count = 0
+            for (item in items) {
+                if (item.name in existingNames) continue
+                val bytes = renderPng(item.draw, item.hex)
+                val uri = savePng("demo_${item.name.lowercase().replace(' ', '_')}.png", bytes)
+                dao.upsert(GarmentEntity(
+                    ownerEmail = ownerEmail,
+                    name = item.name,
+                    slotGroup = item.lane,
+                    subCategory = item.sub,
+                    imageUri = uri,
+                    cutoutUri = uri,
+                    primaryHex = item.hex,
+                    pattern = "SOLID",
+                    fabric = item.fabric,
+                    fit = "REGULAR",
+                    occasions = item.occasions,
+                    weather = "ANY",
+                    rainSafe = item.fabric != "SUEDE",
+                    formality = item.formality
+                ))
+                count++
+            }
+            count
         }
-        return count
     }
 }

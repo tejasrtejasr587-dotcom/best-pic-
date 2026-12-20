@@ -25,7 +25,9 @@ import com.atelier.wardrobe.data.WearLogDao
 import com.atelier.wardrobe.engine.MatchResult
 import com.atelier.wardrobe.engine.StyleContext
 import com.atelier.wardrobe.engine.StylistEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Stylist dock sheet: live match pill opens the rationale sheet, Auto-Match glides unlocked
@@ -111,7 +113,7 @@ fun StylistDockSheet(
                     }
                     PrimaryButton("Share Lookbook", {
                         scope.launch {
-                            val file = renderLookbookPng(context, currentMatch)
+                            val file = withContext(Dispatchers.IO) { renderLookbookPng(context, currentMatch) }
                             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "image/png"

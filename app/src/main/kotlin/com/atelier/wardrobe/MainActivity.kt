@@ -15,11 +15,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atelier.wardrobe.ai.AdapterConfig
 import com.atelier.wardrobe.auth.PasswordHasher
 import com.atelier.wardrobe.auth.SessionStore
+import com.atelier.wardrobe.auth.SignInVerifier
 import com.atelier.wardrobe.data.DemoClosetSeeder
 import com.atelier.wardrobe.data.GarmentEntity
+import com.atelier.wardrobe.data.SavedOutfitEntity
 import com.atelier.wardrobe.data.UserProfileEntity
+import com.atelier.wardrobe.data.WearLogEntity
+import com.atelier.wardrobe.engine.WardrobeStylist
 import com.atelier.wardrobe.taxonomy.WardrobeTaxonomy
 import com.atelier.wardrobe.ui.*
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -63,14 +68,30 @@ fun AtelierRoot(
     var contextChips by remember { mutableStateOf(StyleContextChips()) }
     var mode by remember { mutableStateOf("MIX_MATCH") }
     var adapterConfig by remember { mutableStateOf(AdapterConfig()) }
-    var demoSeeded by remember { mutableStateOf(false) }
+    var savedLooks by remember { mutableStateOf<List<SavedOutfitEntity>>(emptyList()) }
+    var wearLog by remember { mutableStateOf<List<WearLogEntity>>(emptyList()) }
     val scope = rememberCoroutineScope()
     val engine = remember { com.atelier.wardrobe.engine.StylistEngine() }
 
-    LaunchedEffect(Unit) { session = sessionStore.current() }
+    LaunchedEffect(Unit) {
+        session = sessionStore.current()
+        if (session != null) screen = "closet"
+    }
+    LaunchedEffect(Unit) {
+        db.userProfileDao().observeAll().collect { profiles = it }
+    }
     LaunchedEffect(session?.email) {
-        session?.email?.let { email ->
-            db.garmentDao().observeFor(email).collect { garments = it }
+        val email = session?.email
+        if (email == null) {
+            garments = emptyList()
+            savedLooks = emptyList()
+            wearLog = emptyList()
+        } else {
+            coroutineScope {
+                launch { db.garmentDao().observeFor(email).collect { garments = it } }
+                launch { db.savedOutfitDao().observeFor(email).collect { savedLooks = it } }
+                launch { db.wearLogDao().observeFor(email).collect { wearLog = it } }
+            }
         }
     }
 
@@ -93,31 +114,32 @@ fun AtelierRoot(
                     screen = "onboarding"
                 }
             },
-            onSignIn = { email, password ->
+            onSignIn = { email, password, onResult ->
                 scope.launch {
                     val profile = db.userProfileDao().byEmail(email)
-                    if (profile == null || hasher.verify(password.toCharArray(), profile.passwordSaltB64, profile.passwordHashB64)) {
+                    if (SignInVerifier.verify(profile, password, hasher)) {
                         sessionStore.signIn(email)
                         session = sessionStore.current()
                         screen = "closet"
+                        onResult(true)
+                    } else {
+                        onResult(false)
                     }
                 }
             },
             onExploreDemo = {
                 scope.launch {
-                    if (!demoSeeded) {
-                        val demoEmail = "demo@atelier.local"
-                        if (db.userProfileDao().byEmail(demoEmail) == null) {
-                            db.userProfileDao().upsert(UserProfileEntity(
-                                name = "Demo", email = demoEmail, passwordSaltB64 = "", passwordHashB64 = "",
-                                profileType = "UNISEX", undertone = "NEUTRAL", laneOrder = ""
-                            ))
-                            seeder.seedDemoCloset(db.garmentDao(), demoEmail)
-                        }
-                        demoSeeded = true
-                        sessionStore.signIn(demoEmail)
-                        session = sessionStore.current()
+                    val demoEmail = "demo@atelier.local"
+                    if (db.userProfileDao().byEmail(demoEmail) == null) {
+                        // Seed garments before the profile so an interrupted seed is retried on the next tap.
+                        seeder.seedDemoCloset(db.garmentDao(), demoEmail)
+                        db.userProfileDao().upsert(UserProfileEntity(
+                            name = "Demo", email = demoEmail, passwordSaltB64 = "", passwordHashB64 = "",
+                            profileType = "UNISEX", undertone = "NEUTRAL", laneOrder = ""
+                        ))
                     }
+                    sessionStore.signIn(demoEmail)
+                    session = sessionStore.current()
                     screen = "closet"
                 }
             }
@@ -166,13 +188,14 @@ fun AtelierRoot(
                             editing = editing,
                             dao = db.garmentDao(),
                             lanes = lanes,
+                            adapterConfig = adapterConfig,
                             onDone = { screen = "closet" }
                         )
                         "lookbook" -> LookbookCalendarScreen(
                             ownerEmail = session?.email ?: "",
                             garments = garments,
-                            savedLooks = emptyList(),
-                            wearLog = db.wearLogDao().let { emptyList() }, // loaded below
+                            savedLooks = savedLooks,
+                            wearLog = wearLog,
                             profile = profile,
                             garmentDao = db.garmentDao(),
                             onOpenEdit = { editing = it; screen = "add" }
@@ -194,7 +217,18 @@ fun AtelierRoot(
                             onEditOnboarding = { screen = "onboarding" },
                             onSignOut = { scope.launch { sessionStore.signOut(); session = null; screen = "login" } }
                         )
-                        else -> WardrobeScrollScreen(
+                        else -> {
+                            val styleContext = StyleContextChips.toStyleContext(contextChips)
+                            val currentMatch = remember(selection.picks, garments, styleContext, profile, wearLog) {
+                                WardrobeStylist.matchFromPicks(selection.picks, garments, engine, styleContext, profile, wearLog)
+                            }
+                            val runAutoMatch: () -> Unit = {
+                                val outcome = WardrobeStylist.autoMatch(
+                                    selection.picks, selection.locks, garments, engine, styleContext, profile, wearLog
+                                )
+                                if (outcome != null) selection = selection.copy(picks = selection.picks + outcome.picks)
+                            }
+                            WardrobeScrollScreen(
                             garments = garments,
                             lanes = lanes,
                             mode = mode,
@@ -204,22 +238,25 @@ fun AtelierRoot(
                             contextChips = contextChips,
                             onContextChange = { contextChips = it },
                             onOpenEdit = { editing = it; screen = "add" },
-                            onOpenDeck = {},
+                            onOpenDeck = runAutoMatch,
+                            profile = profile,
+                            wearLog = wearLog,
                             dockBar = {
                                 StylistDockSheet(
                                     ownerEmail = session?.email ?: "",
-                                    currentMatch = null,
+                                    currentMatch = currentMatch,
                                     engine = engine,
                                     profile = profile,
                                     wearLogDao = db.wearLogDao(),
                                     outfitDao = db.savedOutfitDao(),
-                                    onAutoMatch = {}
+                                    onAutoMatch = runAutoMatch
                                 )
                                 PrimaryButton("Add a piece", { editing = null; screen = "add" }, modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp))
                             }
-                        )
+                            )
+                        }
                     }
                 }
             }

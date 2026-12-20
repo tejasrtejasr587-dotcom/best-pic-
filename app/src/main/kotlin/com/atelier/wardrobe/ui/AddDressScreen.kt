@@ -23,11 +23,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.Image
+import com.atelier.wardrobe.ai.AdapterConfig
+import com.atelier.wardrobe.ai.CutoutEngineResolver
+import com.atelier.wardrobe.ai.CutoutUnavailableException
 import com.atelier.wardrobe.ai.MlKitCutoutEngine
 import com.atelier.wardrobe.data.GarmentDao
 import com.atelier.wardrobe.data.GarmentEntity
 import com.atelier.wardrobe.taxonomy.WardrobeTaxonomy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
@@ -42,6 +48,7 @@ fun AddDressScreen(
     editing: GarmentEntity?,
     dao: GarmentDao,
     lanes: List<WardrobeTaxonomy.Lane>,
+    adapterConfig: AdapterConfig = AdapterConfig(),
     onDone: () -> Unit
 ) {
     val context = LocalContext.current
@@ -50,6 +57,7 @@ fun AddDressScreen(
     var cutoutPath by remember { mutableStateOf<String?>(editing?.cutoutUri) }
     var useCutout by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
     var rotateDeg by remember { mutableFloatStateOf(0f) }
     var scale by remember { mutableFloatStateOf(1f) }        // 0.8..1.3
     var brightness by remember { mutableFloatStateOf(1f) }   // color matrix
@@ -59,9 +67,16 @@ fun AddDressScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let {
             scope.launch {
-                val copied = File(context.cacheDir, "capture/pick_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(it)?.use { ins -> copied.outputStream().use { ins.copyTo(it) } }
-                photoPath = copied.absolutePath
+                pickerError = null
+                val copied = copyPickedPhoto(File(context.cacheDir, "capture"), "pick_${System.currentTimeMillis()}.jpg") {
+                    context.contentResolver.openInputStream(it)
+                }
+                if (copied == null) {
+                    pickerError = "Could not open that photo. Pick another image."
+                } else {
+                    photoPath = copied.absolutePath
+                    cutoutPath = null
+                }
             }
         }
     }
@@ -90,18 +105,35 @@ fun AddDressScreen(
     var laundry by remember(editing) { mutableStateOf(editing?.laundryStatus ?: "CLEAN") }
     var detailsOpen by remember { mutableStateOf(false) }
 
-    val cutoutEngine = remember { MlKitCutoutEngine() }
+    val modelsDir = remember { File(context.filesDir, "models") }
+    val cutoutEngine = remember(adapterConfig) { CutoutEngineResolver.resolve(adapterConfig, modelsDir) }
+    val tier1Engine = remember { MlKitCutoutEngine() }
 
     fun runCutout(path: String) {
         scope.launch {
             busy = true
-            val bytes = File(path).readBytes()
-            val result = cutoutEngine.cutout(bytes)
-            val out = File(context.filesDir, "cutouts/cut_${System.currentTimeMillis()}.png").apply { parentFile?.mkdirs() }
-            FileOutputStream(out).write(result.pngBytes)
-            cutoutPath = out.absolutePath
-            useCutout = !result.usedFallbackOriginal
-            busy = false
+            try {
+                val bytes = withContext(Dispatchers.IO) { File(path).readBytes() }
+                val result = try {
+                    cutoutEngine.cutout(bytes)
+                } catch (_: CutoutUnavailableException) {
+                    tier1Engine.cutout(bytes)
+                }
+                val outPath = withContext(Dispatchers.IO) {
+                    val out = File(context.filesDir, "cutouts/cut_${System.currentTimeMillis()}.png").apply { parentFile?.mkdirs() }
+                    FileOutputStream(out).write(result.pngBytes)
+                    out.absolutePath
+                }
+                cutoutPath = outPath
+                useCutout = !result.usedFallbackOriginal
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                cutoutPath = null
+                useCutout = false
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -127,6 +159,10 @@ fun AddDressScreen(
             PrimaryButton("Photo picker", {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.surfaceVariant)
+        }
+        pickerError?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(16.dp))
 

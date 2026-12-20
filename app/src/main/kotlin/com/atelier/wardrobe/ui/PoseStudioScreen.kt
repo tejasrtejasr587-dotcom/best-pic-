@@ -96,8 +96,10 @@ import com.atelier.wardrobe.studio.StudioSelectors
 import com.atelier.wardrobe.studio.Vibe
 import com.atelier.wardrobe.studio.YuvSampler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -213,7 +215,9 @@ private fun PoseStudioContent(gender: GenderPresentation, onExit: () -> Unit) {
                 proxy.close()
                 return@Analyzer
             }
-            scope.launch {
+            val started = AtomicBoolean(false)
+            val job = scope.launch(Dispatchers.Default) {
+                started.set(true)
                 try {
                     val currentSelectors = selectorsState.value
                     val luma = YuvSampler.lumaPlane(proxy)
@@ -231,14 +235,24 @@ private fun PoseStudioContent(gender: GenderPresentation, onExit: () -> Unit) {
                         nowMs = SystemClock.elapsedRealtime()
                     )
                     val result = engine.frame(currentSelectors, raw, autoState.value)
-                    livePose = poseFrame?.let { PoseNormalizer.normalize(it) }
-                    coachFrame = result
-                    if (result.autoShutter.triggerCapture) captureNowState.value()
+                    val normalized = poseFrame?.let { PoseNormalizer.normalize(it) }
+                    withContext(Dispatchers.Main) {
+                        livePose = normalized
+                        coachFrame = result
+                        if (result.autoShutter.triggerCapture) captureNowState.value()
+                    }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
                     // A dropped frame keeps the previous reading; preview keeps running.
                 } finally {
+                    proxy.close()
+                    analysisBusy.set(false)
+                }
+            }
+            // If the scope was cancelled before the coroutine body ran, `finally` never executes.
+            job.invokeOnCompletion {
+                if (!started.get()) {
                     proxy.close()
                     analysisBusy.set(false)
                 }

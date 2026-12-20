@@ -11,14 +11,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atelier.wardrobe.R
 import com.atelier.wardrobe.auth.ActiveSession
 import com.atelier.wardrobe.data.UserProfileDao
 import com.atelier.wardrobe.data.UserProfileEntity
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.launch
 
 /**
  * Login screen: Sign In / Create Account, saved local profile pills, one-tap
@@ -29,22 +30,16 @@ fun LoginScreen(
     profiles: Flow<List<UserProfileEntity>>,
     activeSession: Flow<ActiveSession?>,
     onCreateAccount: (name: String, email: String, password: String, profileType: String) -> Unit,
-    onSignIn: (email: String, password: String) -> Unit,
+    onSignIn: (email: String, password: String, onResult: (Boolean) -> Unit) -> Unit,
     onExploreDemo: () -> Unit,
     hasher: com.atelier.wardrobe.auth.PasswordHasher
 ) {
     val allProfiles by profiles.collectAsStateWithLifecycle(initialValue = emptyList())
-    val session by activeSession.collectAsStateWithLifecycle(initialValue = null)
     var mode by remember { mutableStateOf("signin") }
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(session) {
-        if (session != null) onExploreDemo() // session auto-enters the app shell
-    }
 
     Column(
         Modifier
@@ -82,14 +77,14 @@ fun LoginScreen(
                 )
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
                 PrimaryButton(if (mode == "create") "Create Account" else "Sign In", onClick = {
-                    scope.launch {
-                        when {
-                            email.isBlank() || !email.contains('@') -> error = "Enter a valid email."
-                            password.length < 6 -> error = "Password needs at least 6 characters."
-                            else -> {
-                                error = null
-                                if (mode == "create") onCreateAccount(name, email, password, "UNISEX")
-                                else onSignIn(email, password)
+                    when {
+                        email.isBlank() || !email.contains('@') -> error = "Enter a valid email."
+                        password.length < 6 -> error = "Password needs at least 6 characters."
+                        else -> {
+                            error = null
+                            if (mode == "create") onCreateAccount(name, email.trim(), password, "UNISEX")
+                            else onSignIn(email.trim(), password) { ok ->
+                                if (!ok) error = "Invalid email or password."
                             }
                         }
                     }
@@ -102,8 +97,11 @@ fun LoginScreen(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 allProfiles.take(3).forEach { p ->
-                    Pill(p.name.ifBlank { p.email }, false) {
-                        scope.launch { onSignIn(p.email, "") } // handled by VM: prompts password if hash set
+                    Pill(p.name.ifBlank { p.email }, email == p.email) {
+                        email = p.email
+                        password = ""
+                        error = null
+                        mode = "signin"
                     }
                 }
             }
@@ -113,7 +111,7 @@ fun LoginScreen(
         Spacer(Modifier.height(16.dp))
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
             Text(
-                "All data stays on this device. No account, no cloud.",
+                stringResource(R.string.privacy_note),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)

@@ -8,7 +8,8 @@ import androidx.camera.core.ImageProxy
  */
 object YuvSampler {
 
-    private fun sensorX(nx: Float, ny: Float, rotation: Int, srcW: Int, srcH: Int): Int {
+    /** Sensor column for upright normalised (nx, ny) after rotating the buffer by [rotation] CW. */
+    internal fun sensorX(nx: Float, ny: Float, rotation: Int, srcW: Int, srcH: Int): Int {
         val v = when (rotation) {
             90 -> ny * srcW
             180 -> (1f - nx) * srcW
@@ -18,11 +19,12 @@ object YuvSampler {
         return v.toInt().coerceIn(0, srcW - 1)
     }
 
-    private fun sensorY(nx: Float, ny: Float, rotation: Int, srcW: Int, srcH: Int): Int {
+    /** Sensor row for upright normalised (nx, ny) after rotating the buffer by [rotation] CW. */
+    internal fun sensorY(nx: Float, ny: Float, rotation: Int, srcW: Int, srcH: Int): Int {
         val v = when (rotation) {
             90 -> (1f - nx) * srcH
             180 -> (1f - ny) * srcH
-            270 -> ny * srcH
+            270 -> nx * srcH
             else -> ny * srcH
         }
         return v.toInt().coerceIn(0, srcH - 1)
